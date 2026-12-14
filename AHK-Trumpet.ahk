@@ -26,9 +26,10 @@ A_IconTip := "AHK-Trumpet"
 ; local variables like "track" or "fill" inside functions.
 ; Panel background (only when Settings > Personalization > Colors > Transparency effects is on):
 ;   "none"    solid dark panel
-;   "blur"    plain see-through blur, the Windows 7 / early Windows 10 kind. Light on the GPU, no lag.
-;   "acrylic" blur plus grain, like Windows' own flyouts, but laggy on ordinary windows (Windows 10 1803+)
-global BACKDROP := "blur"
+;   "blur"    plain see-through blur, the Windows 7 / early Windows 10 kind. Light on the GPU, but Windows
+;             can leave it showing a frozen image (e.g. after the monitor sleeps) until windows are minimized.
+;   "acrylic" blur plus grain, like Windows' own flyouts (Windows 10 1803+). Keeps updating.
+global BACKDROP := "acrylic"
 global USE_ACRYLIC := BACKDROP != "none" && TransparencyOn()
 ; The tint over the blur: strength 0-255 (D1 = 82%; BF = 75%, E6 = 90% is nearly solid) and colour.
 global TINT_STRENGTH := 0xD1
