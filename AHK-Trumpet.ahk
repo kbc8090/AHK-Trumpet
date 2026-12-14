@@ -52,8 +52,6 @@ global TASKBAR_LIGHT := 0                ; is the taskbar light? (read with the 
 global POP_BG := "", POP_TRACK_CLR := "", POP_FILL_CLR := "", POP_THUMB_CLR := "", POP_BORDER_CLR := ""
 LoadColors()
 global FLY_W := 380                                       ; flyout width
-global PANEL_FOCUS := true   ; TEST: false = the panel opens without taking focus, like the pop-up (it then
-                             ; won't close when you click elsewhere: click the tray icon to close it)
 global POP_FADE_MS := 500                                 ; ms the scroll pop-up takes to fade out
 global POP_LEAVE_DELAY := 500                             ; ms the scroll pop-up waits after the mouse leaves before fading
 ; Optional: use Windows' own volume icons for the tray instead of drawing them. Open IconPicker,
@@ -521,13 +519,8 @@ ShowFlyout() {
     devView := {normal: normalCtrls, list: listCtrls, ids: DeviceIdList(devices), outerClosed: h
         , outerOpen: h + Round((openH - closedH) * A_ScreenDPI / 96)}
     MonitorGetWorkArea(MonitorGetPrimary(), , , &right, &bottom)
-    if PANEL_FOCUS {
-        g.Show("x" (right - w) " y" (bottom - h))   ; dock above the tray, like Windows' own flyouts
-        WinActivate(g.Hwnd)
-    } else {                                        ; TEST: shown like the pop-up, without focus
-        g.Opt("+E0x08000000")
-        DllCall("SetWindowPos", "Ptr", g.Hwnd, "Ptr", -1, "Int", right - w, "Int", bottom - h, "Int", 0, "Int", 0, "UInt", 0x51)
-    }
+    g.Show("x" (right - w) " y" (bottom - h))   ; dock above the tray, like Windows' own flyouts
+    WinActivate(g.Hwnd)
     SetTimer(CheckHover, 30)
 }
 
