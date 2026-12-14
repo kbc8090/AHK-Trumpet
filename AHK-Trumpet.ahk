@@ -447,7 +447,8 @@ ShowFlyout() {
         defId := DeviceId(def), defName := DeviceName(def)
     }
 
-    g := Gui("-Caption +ToolWindow +AlwaysOnTop +Border +E0x02000000")   ; E0x02000000: paint off-screen first (no flicker)
+    ; (No WS_EX_COMPOSITED "paint off-screen first" style: it froze the blur behind the panel.)
+    g := Gui("-Caption +ToolWindow +AlwaysOnTop +Border")
     g.BackColor := BG_CLR
     if USE_ACRYLIC
         EnableAcrylic(g.Hwnd)
