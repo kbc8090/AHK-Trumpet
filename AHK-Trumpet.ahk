@@ -31,8 +31,8 @@ A_IconTip := "AHK-Trumpet"
 ;   "acrylic" blur plus grain, like Windows' own flyouts (Windows 10 1803+). Keeps updating.
 global BACKDROP := "acrylic"
 global USE_ACRYLIC := BACKDROP != "none" && TransparencyOn()
-; The tint over the blur: strength 0-255 (D1 = 82%; BF = 75%, E6 = 90% is nearly solid) and colour.
-global TINT_STRENGTH := 0xD1
+; The tint over the blur: strength 0-255 (99 = 60%; 80 = 50%, CC = 80%, E6 = 90% is nearly solid) and colour.
+global TINT_STRENGTH := 0x99
 global TINT_CLR := "262829"                               ; RRGGBB, like Windows' own flyout
 global ACRYLIC_TINT := TINT_STRENGTH << 24 | Integer("0x" SubStr(TINT_CLR, 5, 2) SubStr(TINT_CLR, 3, 2) SubStr(TINT_CLR, 1, 2))   ; AABBGGRR
 global POP_BLUR := true                                   ; blur the scroll pop-up too (false = solid)
