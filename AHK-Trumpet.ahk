@@ -158,8 +158,10 @@ OnTrayIcon(wParam, lParam, *) {
     case 0x205:                          ; right button up: the menu comes from WM_CONTEXTMENU instead
         if trayV4
             return 1
-    case 0x406:                          ; NIN_POPUPOPEN (mouse resting on the icon): make sure scrolling works
-        EnableTrayWheel()
+    case 0x406:                          ; NIN_POPUPOPEN: Windows says its tooltip would show now. That's
+        EnableTrayWheel()                ; at once when another tray tooltip is already up, so show ours
+        if !liveTipText                  ; then too, instead of waiting out the delay below
+            SetTimer(HoverTip, -1)
         return 1
     case 0x407:                          ; NIN_POPUPCLOSE: not used, the script times the tooltip itself
         return 1
@@ -171,7 +173,8 @@ OnTrayIcon(wParam, lParam, *) {
         }
         if (!liveTipText && !tipPending) {   ; not showing yet: start the delay once, when the mouse arrives
             tipPending := true
-            SetTimer(HoverTip, -TIP_DELAY)
+            ; Another icon's tooltip still up (moving along the tray): no delay, like Windows.
+            SetTimer(HoverTip, ShellTipShowing() ? -1 : -TIP_DELAY)
         }
     }
 }
@@ -1531,6 +1534,14 @@ WatchLiveTip() {
     PopShellTip()                        ; keep Windows' copy from showing on top
     if (A_IconTip != liveTipText)        ; volume changed some other way: refresh ours
         ShowLiveTip()
+}
+
+; Is Windows showing a tooltip (e.g. another tray icon's) right now?
+ShellTipShowing() {
+    for hwnd in WinGetList("ahk_class tooltips_class32 ahk_exe explorer.exe")
+        if DllCall("IsWindowVisible", "Ptr", hwnd)
+            return true
+    return false
 }
 
 ; Hide the tooltip Windows is showing for the tray (TTM_POP).
