@@ -2,6 +2,14 @@
 
 A lightweight replacement for Windows 10's volume tray icon and for [EarTrumpet](https://github.com/File-New-Project/EarTrumpet), written as a single [AutoHotkey v2](https://www.autohotkey.com/) script. It's built to use as little CPU as possible: while idle it waits for Windows to report changes instead of polling.
 
+<p>
+  <img src="screenshots/panel.png" alt="The panel: per-app volume and output device, plus the default device and main volume" height="387">
+  &nbsp;&nbsp;
+  <img src="screenshots/scroll-popup.png" alt="The scroll pop-up above the tray icon" height="257">
+</p>
+
+<sub>Left: the panel (left-click the tray icon). Right: the pop-up when you scroll on the tray icon.</sub>
+
 ## Features
 
 - **Live tray icon.** A speaker icon whose waves follow the volume, like Windows' own, and a tooltip that updates while you hover over it.
