@@ -1820,11 +1820,19 @@ GetAudioApps(devices) {
             app := apps[exe]
             if (t := ProcStartTime(pid)) && (!app.started || t < app.started)
                 app.started := t                          ; its earliest sound process
-            app.pids.Push(pid)
-            apps[exe].vols.Push(vol)
+            if !HasValue(app.pids, pid)               ; one process can have a session on each device
+                app.pids.Push(pid)
+            app.vols.Push(vol)                        ; ...each with its own volume: keep them all
         }
     }
     return apps
+}
+
+HasValue(arr, v) {
+    for x in arr
+        if (x = v)
+            return true
+    return false
 }
 
 ; The apps as a list, the one whose sound process started last first. (Browsers like Firefox and
