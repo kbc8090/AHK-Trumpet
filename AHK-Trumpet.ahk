@@ -271,7 +271,17 @@ UpdateTray() {
         else
             TraySetIcon("HICON:*" TrayGlyphIcon(glyph, light))   ; * = reuse our cached icon, don't let AutoHotkey free it
         lastGlyph := glyph light
+        WindowIcon()                               ; (TraySetIcon just gave the window the tray icon)
     }
+}
+
+; Task Manager shows the icon of the script's hidden main window, and TraySetIcon sets that to the
+; tray icon. Windows 10's Task Manager is always light, so a white speaker would vanish there:
+; give that window a black speaker of its own.
+WindowIcon() {
+    static h := GlyphIcon(Chr(0xE995), "", true)
+    for which in [0, 1]                                       ; ICON_SMALL, ICON_BIG
+        DllCall("SendMessageW", "Ptr", A_ScriptHwnd, "UInt", 0x80, "Ptr", which, "Ptr", h)   ; WM_SETICON
 }
 
 ; Speaker icon for a volume level, using the thresholds Windows 10's tray icon uses.
