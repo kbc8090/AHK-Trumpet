@@ -70,7 +70,7 @@ global devListOpen := false              ; the panel is showing the "Select play
 global devView := 0                      ; the panel's two views: which controls belong to each, and the heights
 global tipBlocked := false               ; tray tooltip held back after a click on the icon
 global clickables := Map(), pressedCtl := 0, iconTipGui := 0, iconTipText := ""
-global dragging := false                 ; a panel slider is being dragged
+global dragging := false                 ; a slider (panel or pop-up) is being dragged
 global rebuildAfterDrag := false         ; the panel needs rebuilding once the drag ends
 global master := 0, lastHide := 0, menuOpen := false, menuClosed := 0, liveTipText := "", liveTipGui := 0
 global DEBUG_LOG := false                 ; true: writes AHK-Trumpet.log next to the script (for tracking down problems)
@@ -241,7 +241,7 @@ UpdateTray() {
     static lastTip := "", lastGlyph := ""
     static devId := "", devVol := 0, devShort := ""     ; reused while the default device stays the same
     static names := Map(Chr(0xE74F), "mute", Chr(0xE993), "1", Chr(0xE994), "2", Chr(0xE995), "3")   ; icon -> TRAY_ICON_NUMS key
-    Loop 2 {                                            ; (a second go, freshly connected, if the first fails)
+    Loop 2 {                                            ; (a second go, freshly connected, if a kept one failed)
         try {
             dev := GetDefaultDevice()
             id := DeviceId(dev)
@@ -253,9 +253,12 @@ UpdateTray() {
             glyph := VolGlyph(v, muted)
             break
         } catch {
-            devId := ""                                 ; e.g. audio service restarted: the old connection is dead
+            stale := (devId != "")                      ; e.g. audio service restarted: the old connection is dead
+            devId := ""
             tip := "AHK-Trumpet: no output device"
             glyph := VolGlyph(0, 1)
+            if !stale                                   ; nothing kept to blame: no point trying again
+                break
         }
     }
     if (tip != lastTip)
@@ -416,6 +419,11 @@ ToggleFlyout() {
 }
 
 OpenFlyout() {
+    global rebuildAfterDrag
+    if dragging {                        ; not under a slider you're dragging: once you let go
+        rebuildAfterDrag := true
+        return
+    }
     try ShowFlyout()
     catch as e
         MsgBox("AHK-Trumpet error:`n" e.Message "`n`nSpecifically: " e.Extra "`nIn: " e.What "  (line " e.Line ")", "AHK-Trumpet", "Icon!")
@@ -568,11 +576,14 @@ AddAppRow(g, y, app, devices, defId, defName) {
 
 ; ---------- Per-app volume / mute ----------
 
-AppMuted(app) {                          ; (the first session that answers: one that's playing, if any)
+AppMuted(app) => AppAsk(app, 6, "Int")                   ; ISimpleAudioVolume::GetMute
+
+; Ask the app's first session that answers (one that's playing, if any; see GetAudioApps).
+AppAsk(app, method, type) {
     for vol in app.vols
         try {
-            ComCall(6, vol, "Int*", &m := 0)                 ; ISimpleAudioVolume::GetMute
-            return m
+            ComCall(method, vol, type "*", &x := 0)
+            return x
         }
     throw Error("None of the app's sessions answered")
 }
@@ -634,14 +645,21 @@ BuildTrayMenu() {
 ; disconnected and sound carries on; usually enough for a device that was just switched on.
 ; A device it finds shows up by itself (Windows tells the script). Needs admin.
 ScanAudioDevices() {
-    TrayTip("Looking for audio devices...", "AHK-Trumpet")
-    try RunWait((A_IsAdmin ? "" : "*RunAs ") "pnputil.exe /scan-devices", , "Hide")
-    catch {
-        TrayTip("Cancelled.", "AHK-Trumpet")
+    if !RunAsAdminWait("pnputil.exe /scan-devices")
         return
-    }
     Sleep(1500)                                   ; give Windows a moment to set up what it found
     ShowFoundDevices()
+}
+
+; Run a command as administrator (asking, if the script isn't) and wait for it. False if you said No.
+RunAsAdminWait(cmd) {
+    TrayTip("Looking for audio devices...", "AHK-Trumpet")
+    try RunWait((A_IsAdmin ? "" : "*RunAs ") cmd, , "Hide")
+    catch {
+        TrayTip("Cancelled.", "AHK-Trumpet")
+        return false
+    }
+    return true
 }
 
 ShowFoundDevices() {
@@ -684,12 +702,8 @@ Start-Sleep -Seconds 2
         old := flyout, flyout := 0
         old.Destroy()
     }
-    TrayTip("Looking for audio devices...", "AHK-Trumpet")
-    try RunWait((A_IsAdmin ? "" : "*RunAs ") "powershell.exe -NoProfile -WindowStyle Hidden -EncodedCommand " Base64Utf16(ps), , "Hide")
-    catch {
-        TrayTip("Cancelled.", "AHK-Trumpet")
+    if !RunAsAdminWait("powershell.exe -NoProfile -WindowStyle Hidden -EncodedCommand " Base64Utf16(ps))
         return
-    }
     DeviceEnumerator(true), PolicyConfig(true)    ; reconnect to the restarted audio service
     if audioNotify {
         audioNotify.watched := 0                  ; the old connection died with the service
@@ -1124,15 +1138,13 @@ OnLButtonDown(wParam, lParam, msg, hwnd) {
 }
 
 OnMouseWheel(wParam, lParam, msg, hwnd) {
+    step := ((wParam >> 16) & 0xFFFF) > 0x7FFF ? -2 : 2     ; wheel down / up
     if OnPopup(hwnd) {                   ; over the scroll pop-up: same as over the tray icon
-        try ShowVolumePopup(AdjustMaster(((wParam >> 16) & 0xFFFF) > 0x7FFF ? -2 : 2))
+        try ShowVolumePopup(AdjustMaster(step))
         return 0
     }
-    if !FlyoutVisible()
+    if !(FlyoutVisible() && OnGui(flyout, hwnd))
         return
-    if (hwnd != flyout.Hwnd && DllCall("GetParent", "Ptr", hwnd, "Ptr") != flyout.Hwnd)
-        return
-    step := ((wParam >> 16) & 0xFFFF) > 0x7FFF ? -2 : 2     ; wheel down / up
     x := lParam & 0xFFFF, y := (lParam >> 16) & 0xFFFF       ; screen position
     x := x > 0x7FFF ? x - 0x10000 : x, y := y > 0x7FFF ? y - 0x10000 : y
     pt := Buffer(8)
@@ -1180,7 +1192,6 @@ ShowVolumePopup(v) {
     p := volPop
     p.num.Text := v
     PlacePopBar(p, v / 100)
-    DllCall("RedrawWindow", "Ptr", p.gui.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x185)   ; invalidate, erase, children, now
     p.last := A_TickCount, p.leftAt := 0
 
     if !DllCall("IsWindowVisible", "Ptr", p.gui.Hwnd) {    ; appearing (or coming back mid-fade)
@@ -1262,15 +1273,15 @@ ScreenShot(x, y, w, h) {
     return hbm
 }
 
-; Move the fill and the thumb together without drawing (the caller repaints once): drawn
-; one at a time, fast scrolling could show a frame with the rail through the thumb.
-; frac: 0-1 of the way up.
+; Move the fill and the thumb together without drawing, then repaint once: drawn one at a
+; time, fast scrolling could show a frame with the rail through the thumb. frac: 0-1 of the way up.
 PlacePopBar(p, frac) {
     p.frac := frac
     railH := p.railBottom - p.railTop
     fillH := Max(Round(railH * frac), 1)
-    thumbY := p.railTop + Round((railH - p.th) * (1 - frac))
-    MoveFillThumb(p.fill, p.fillX, p.railBottom - fillH, p.fillW, fillH, p.thumb, p.thumbX, thumbY)
+    p.thumbY := p.railTop + Round((railH - p.th) * (1 - frac))
+    MoveFillThumb(p.fill, p.fillX, p.railBottom - fillH, p.fillW, fillH, p.thumb, p.thumbX, p.thumbY)
+    DllCall("RedrawWindow", "Ptr", p.gui.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x185)   ; invalidate, erase, children, now
 }
 
 FlyoutVisible() => flyout && DllCall("IsWindowVisible", "Ptr", flyout.Hwnd)
@@ -1289,7 +1300,8 @@ MoveFillThumb(fillCtl, x, y, w, h, thumbCtl, tx, ty) {
     DllCall("EndDeferWindowPos", "Ptr", hdwp)
 }
 
-OnPopup(hwnd) => volPop && (hwnd = volPop.gui.Hwnd || DllCall("GetParent", "Ptr", hwnd, "Ptr") = volPop.gui.Hwnd)   ; it or one of its controls
+OnGui(g, hwnd) => g && (hwnd = g.Hwnd || DllCall("GetParent", "Ptr", hwnd, "Ptr") = g.Hwnd)   ; the window or one of its controls
+OnPopup(hwnd) => volPop && OnGui(volPop.gui, hwnd)
 
 PopupVisible() => volPop && (DllCall("IsWindowVisible", "Ptr", volPop.gui.Hwnd) || volPop.fadeAt)
 
@@ -1385,11 +1397,7 @@ MouseOverWindow(hwnd) {
 }
 
 ; The default device's volume as the pop-up shows it (0 while muted).
-CurrentVolume() {
-    ev := EndpointVolume(GetDefaultDevice())
-    ComCall(15, ev, "Int*", &muted := 0)
-    return muted ? 0 : GetMasterVolume(ev)
-}
+CurrentVolume() => ShownVolume(EndpointVolume(GetDefaultDevice()))
 
 ; Drag the scroll pop-up's bar: like the panel's sliders (DragSlider), but up and down. The
 ; thumb follows the mouse pixel for pixel, once per screen refresh; ding when you let go.
@@ -1405,11 +1413,9 @@ DragPopBar(p) {
     if (my < p.railTop - p.th)           ; the number: not part of the bar
         return
     ev := EndpointVolume(GetDefaultDevice())
-    ComCall(15, ev, "Int*", &muted := 0)
     railH := p.railBottom - p.railTop
     ; Grabbed by the thumb: keep hold of it where it was grabbed. Clicked on the rail: centre it there.
-    thumbY := p.railTop + Round((railH - p.th) * (1 - p.frac))
-    grab := (my >= thumbY && my < thumbY + p.th) ? my - (thumbY + p.th / 2) : 0
+    grab := (my >= p.thumbY && my < p.thumbY + p.th) ? my - (p.thumbY + p.th / 2) : 0
     dragging := true
     DllCall("SetCapture", "Ptr", p.gui.Hwnd)
     v := -1, lastY := ""
@@ -1418,14 +1424,11 @@ DragPopBar(p) {
             if (my != lastY) {
                 lastY := my
                 frac := Min(Max(1 - (my - grab - p.railTop - p.th / 2) / (railH - p.th), 0), 1)
-                PlacePopBar(p, frac)
                 if ((nv := Round(frac * 100)) != v) {
                     v := nv, p.num.Text := v
-                    if muted
-                        ComCall(14, ev, "Int", 0, "Ptr", 0), muted := 0   ; changing the volume unmutes
-                    SetMasterVolume(ev, v / 100)
+                    SetVolumeUnmuted(ev, v)
                 }
-                DllCall("RedrawWindow", "Ptr", p.gui.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x185)
+                PlacePopBar(p, frac)             ; (after the number, so one repaint shows both)
             }
             if !GetKeyState("LButton", "P")
                 break
@@ -1434,13 +1437,10 @@ DragPopBar(p) {
             my := MouseY()
         }
         PlacePopBar(p, v / 100)          ; settle the thumb on the value's own spot
-        DllCall("RedrawWindow", "Ptr", p.gui.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x185)
         p.last := A_TickCount, p.leftAt := 0
     }
     DllCall("ReleaseCapture")
-    dragging := false
-    UpdateTray()                         ; held back while dragging
-    VolumeDing()
+    EndDrag(true)
 }
 
 ; Wait until the screen shows its next frame (whatever its refresh rate). If Windows didn't wait
@@ -1552,19 +1552,27 @@ WatchLiveTip() {
         ShowLiveTip()
 }
 
-; Is Windows showing a tooltip (e.g. another tray icon's) right now?
-ShellTipShowing() {
-    for hwnd in WinGetList("ahk_class tooltips_class32 ahk_exe explorer.exe")
-        if DllCall("IsWindowVisible", "Ptr", hwnd)
-            return true
-    return false
+; The tray's tooltip window in Explorer (it shows every tray icon's tooltip), or 0. Found once,
+; again only if Explorer restarted.
+TrayTooltip() {
+    static tt := 0
+    if !(tt && DllCall("IsWindow", "Ptr", tt)) {
+        tt := 0
+        try {
+            if (tb := TrayToolbar())
+                tt := SendMessage(0x423, 0, 0, tb, , , , , 300)   ; TB_GETTOOLTIPS
+        }
+    }
+    return tt
 }
+
+; Is Windows showing a tray tooltip (another icon's) right now?
+ShellTipShowing() => (tt := TrayTooltip()) && DllCall("IsWindowVisible", "Ptr", tt)
 
 ; Hide the tooltip Windows is showing for the tray (TTM_POP).
 PopShellTip() {
-    for hwnd in WinGetList("ahk_class tooltips_class32 ahk_exe explorer.exe")
-        if DllCall("IsWindowVisible", "Ptr", hwnd)
-            DllCall("PostMessage", "Ptr", hwnd, "UInt", 0x41C, "Ptr", 0, "Ptr", 0)
+    if ShellTipShowing()
+        DllCall("PostMessage", "Ptr", TrayTooltip(), "UInt", 0x41C, "Ptr", 0, "Ptr", 0)
 }
 
 ; Screen rectangle of this script's tray icon, or 0 if Windows won't say.
@@ -1639,7 +1647,7 @@ MouseInRect(r) {
 ; Drag a slider. The thumb follows the mouse pixel for pixel (the volume itself goes in whole
 ; steps), once per screen refresh: DwmFlush waits for the next one, so each update lands on a frame.
 DragSlider(s) {
-    global dragging := true, rebuildAfterDrag
+    global dragging := true
     pt := Buffer(8)
     MouseX() {                           ; the mouse's x in the panel, in real pixels
         DllCall("GetCursorPos", "Ptr", pt)
@@ -1669,14 +1677,21 @@ DragSlider(s) {
             mx := MouseX()
         }
     }
-    dragging := false
-    try SetSlider(s, s.value)            ; settle the thumb on the value's own spot
-    UpdateTray()                         ; held back while dragging
-    if s.ding                            ; main volume: ding on release, like Windows' flyout
+    SetSlider(s, s.value)                ; settle the thumb on the value's own spot
+    EndDrag(s.ding)                      ; main volume: ding on release, like Windows' flyout
+}
+
+; A drag has ended: show the volume on the tray (held back while dragging), maybe ding, and
+; rebuild the panel if something asked for that meanwhile (see OpenFlyout).
+EndDrag(ding) {
+    global dragging := false, rebuildAfterDrag
+    UpdateTray()
+    if ding
         VolumeDing()
-    if rebuildAfterDrag {                ; a device or colour change came in meanwhile
+    if rebuildAfterDrag {
         rebuildAfterDrag := false
-        SetTimer(OpenFlyout, -1)
+        if FlyoutVisible()
+            SetTimer(OpenFlyout, -1)
     }
 }
 
@@ -1686,10 +1701,7 @@ VolumeDing() => DllCall("MessageBeep", "UInt", 0)
 ; ---------- Master volume (default device) ----------
 
 MasterChanged(v) {                       ; slider dragged (the slider has moved itself already)
-    ComCall(15, master.vol, "Int*", &muted := 0)
-    if muted
-        ComCall(14, master.vol, "Int", 0, "Ptr", 0)        ; changing the volume unmutes, like Windows
-    SetMasterVolume(master.vol, v / 100)
+    SetVolumeUnmuted(master.vol, v)
     SetSpeaker(master.glyph, v, 0)
 }
 
@@ -1732,6 +1744,20 @@ EndpointVolume(dev) {
     static IID_EPV := GUID("{5CDF2C82-841E-4546-9722-0CF74078229A}")
     ComCall(3, dev, "Ptr", IID_EPV, "UInt", 23, "Ptr", 0, "Ptr*", &p := 0)
     return ComValue(13, p)                                 ; IAudioEndpointVolume
+}
+
+; A device's volume as the panel and pop-up show it: 0 while muted.
+ShownVolume(ev) {
+    ComCall(15, ev, "Int*", &muted := 0)                   ; IAudioEndpointVolume::GetMute
+    return muted ? 0 : GetMasterVolume(ev)
+}
+
+; Set a device's volume (0-100); changing the volume unmutes, like Windows.
+SetVolumeUnmuted(ev, v) {
+    ComCall(15, ev, "Int*", &muted := 0)
+    if muted
+        ComCall(14, ev, "Int", 0, "Ptr", 0)                ; SetMute
+    SetMasterVolume(ev, v / 100)
 }
 
 GetMasterVolume(ev) {
@@ -1882,14 +1908,7 @@ ProcStartTime(pid) {
     return t
 }
 
-GetAppVolume(app) {                      ; (like AppMuted: the first session that answers)
-    for vol in app.vols
-        try {
-            ComCall(4, vol, "Float*", &v := 0)    ; ISimpleAudioVolume::GetMasterVolume
-            return v
-        }
-    throw Error("None of the app's sessions answered")
-}
+GetAppVolume(app) => AppAsk(app, 4, "Float")              ; ISimpleAudioVolume::GetMasterVolume
 
 SetAppVolume(app, v) {
     for vol in app.vols                  ; (each on its own, as in SetAppMute)
@@ -2054,9 +2073,11 @@ WatchDefaultDevice() {
         return
     if audioNotify.watched
         try ComCall(4, audioNotify.watched, "Ptr", audioNotify.volObj.Ptr)   ; UnregisterControlChangeNotify
-    audioNotify.watched := 0
+    audioNotify.watched := 0, id := ""
     try {
-        ev := EndpointVolume(GetDefaultDevice())
+        def := GetDefaultDevice()
+        id := DeviceId(def)
+        ev := EndpointVolume(def)
         ComCall(3, ev, "Ptr", audioNotify.volObj.Ptr)                       ; RegisterControlChangeNotify
         audioNotify.watched := ev
     }
@@ -2065,10 +2086,8 @@ WatchDefaultDevice() {
     ; headset plugged in, a screen's HDMI audio waking up): rebuild it so it shows the devices as
     ; they are now. (Only when something it shows really changed: Windows sends these freely.)
     if (!menuOpen && FlyoutVisible() && devView) {
-        id := ""
-        try id := DeviceId(GetDefaultDevice())
         if (id != (master ? master.id : "") || DeviceIdList() != devView.ids)
-            RebuildFlyout()
+            OpenFlyout()
     }
 }
 
@@ -2137,15 +2156,12 @@ FastShellTips(on) {
     static tt := 0, saved := -1
     if on {
         SetTimer(RestoreShellTips, 0)
-        if (saved >= 0 && DllCall("IsWindow", "Ptr", tt))
+        if (saved >= 0 && tt = TrayTooltip())
             return                                   ; already short
-        saved := -1, tt := 0
+        saved := -1
+        if !(tt := TrayTooltip())
+            return
         try {
-            if !(tb := TrayToolbar())
-                return
-            tt := SendMessage(0x423, 0, 0, tb, , , , , 300)              ; TB_GETTOOLTIPS
-            if !tt
-                return
             saved := SendMessage(0x415, 3, 0, tt, , , , , 300)           ; TTM_GETDELAYTIME: initial
             reshow := SendMessage(0x415, 1, 0, tt, , , , , 300)          ; ...and between tooltips
             SendMessage(0x403, 3, reshow, tt, , , , , 300)               ; TTM_SETDELAYTIME: initial := that
@@ -2254,6 +2270,10 @@ LoadColors() {
 
 PopBlurred() => USE_ACRYLIC && POP_BLUR
 
+; Everything LoadColors sets, in one string, to tell whether anything changed.
+ColorSig() => TASKBAR_LIGHT TEXT2_CLR LINE_CLR HOVER_CLR TRACK_CLR TRACK_HOVER_CLR THUMB_HOVER_CLR ACCENT_CLR
+    . THUMB_CLR SEL_CLR BORDER_CLR POP_TRACK_CLR POP_FILL_CLR POP_THUMB_CLR POP_BORDER_CLR
+
 ; What the blur adds behind the panel: the tint, plus the little of the wallpaper it lets through.
 ; WALL_GREY is how bright the blurred wallpaper is taken to be (40: dark, measured from yours).
 BlurBase() {
@@ -2275,7 +2295,10 @@ OnAccentChange(wParam, lParam, msg, *) {
 
 ApplyAccent() {
     global volPop
+    old := ColorSig()
     LoadColors()
+    if (ColorSig() = old)                ; Windows sends these freely (e.g. a wallpaper slideshow): nothing new
+        return
     RetireBitmaps()                      ; thumbs and speakers get redrawn in the new colours
     UpdateTray()                         ; the taskbar may have gone light / dark too
     if volPop {
@@ -2285,17 +2308,7 @@ ApplyAccent() {
         volPop := 0
     }
     if FlyoutVisible()
-        RebuildFlyout()
-}
-
-; Rebuild the open panel, but not under a slider you're dragging: then once you let go.
-RebuildFlyout() {
-    global rebuildAfterDrag
-    if dragging {
-        rebuildAfterDrag := true
-        return
-    }
-    OpenFlyout()
+        OpenFlyout()
 }
 
 ; The colour Windows 10 draws title bars and window borders in (AccentColorMenu, stored as AABBGGRR).
