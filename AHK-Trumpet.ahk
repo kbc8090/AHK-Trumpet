@@ -271,31 +271,7 @@ UpdateTray() {
         else
             TraySetIcon("HICON:*" TrayGlyphIcon(glyph, light))   ; * = reuse our cached icon, don't let AutoHotkey free it
         lastGlyph := glyph light
-        WindowIcon()                               ; (TraySetIcon just gave the main window the tray icon)
     }
-}
-
-; Task Manager shows the icon of one of the script's windows, and AutoHotkey gives each window the
-; tray icon (TraySetIcon sets it on the hidden main window, and each new window starts with it).
-; Windows 10's Task Manager is always light, so a white speaker would vanish there: give every
-; window a black speaker of its own.
-WindowIcon() {
-    dhw := DetectHiddenWindows(true)
-    for hwnd in WinGetList("ahk_pid " DllCall("GetCurrentProcessId"))
-        SetWindowIcon(hwnd)
-    DetectHiddenWindows(dhw)
-}
-SetWindowIcon(hwnd) {
-    static h := GlyphIcon(Chr(0xE995), "", true)
-    for which in [0, 1]                                       ; ICON_SMALL, ICON_BIG
-        DllCall("SendMessageW", "Ptr", hwnd, "UInt", 0x80, "Ptr", which, "Ptr", h)   ; WM_SETICON
-}
-
-; A new window, with the black speaker icon (see WindowIcon).
-NewGui(opts) {
-    g := Gui(opts)
-    SetWindowIcon(g.Hwnd)
-    return g
 }
 
 ; Speaker icon for a volume level, using the thresholds Windows 10's tray icon uses.
@@ -486,7 +462,7 @@ ShowFlyout() {
         defId := DeviceId(def), defName := DeviceName(def)
     }
 
-    g := NewGui("-Caption +ToolWindow +AlwaysOnTop +Border +E0x02000000")   ; E0x02000000: paint off-screen first (no flicker)
+    g := Gui("-Caption +ToolWindow +AlwaysOnTop +Border +E0x02000000")   ; E0x02000000: paint off-screen first (no flicker)
     g.BackColor := BG_CLR
     if USE_ACRYLIC
         EnableAcrylic(g.Hwnd)
@@ -1002,7 +978,7 @@ ShowIconTip() {
         return
     if iconTipGui
         iconTipGui.Destroy()
-    iconTipGui := NewGui("-Caption +ToolWindow +AlwaysOnTop +Border +E0x08000020")   ; no focus, clicks pass through
+    iconTipGui := Gui("-Caption +ToolWindow +AlwaysOnTop +Border +E0x08000020")   ; no focus, clicks pass through
     iconTipGui.BackColor := "2B2B2B"
     iconTipGui.MarginX := 8, iconTipGui.MarginY := 5
     iconTipGui.SetFont("s9 cFFFFFF", "Segoe UI")
@@ -1244,7 +1220,7 @@ ShowVolumePopup(v) {
 
 ; The pop-up window (44 x 178): number on top, slider below.
 MakePopWindow() {
-    g := NewGui("-Caption +ToolWindow +AlwaysOnTop +Border +E0x08000000")   ; E0x08000000: never takes focus
+    g := Gui("-Caption +ToolWindow +AlwaysOnTop +Border +E0x08000000")   ; E0x08000000: never takes focus
     g.BackColor := POP_BG
     g.MarginX := 0, g.MarginY := 0
     g.SetFont(FONT_Q "s11 c" TEXT_CLR, "Segoe UI")
@@ -1276,7 +1252,7 @@ MakePopWindow() {
 ; the other changes nothing you can see. Being "layered", Windows fades it smoothly by itself.
 MakeFadeWindow(p) {
     WinGetPos(, , &w, &h, p.gui.Hwnd)
-    g := NewGui("-Caption +ToolWindow +AlwaysOnTop -DPIScale +E0x08000020")   ; no focus, clicks pass through
+    g := Gui("-Caption +ToolWindow +AlwaysOnTop -DPIScale +E0x08000020")   ; no focus, clicks pass through
     g.MarginX := 0, g.MarginY := 0
     pic := g.Add("Picture", "x0 y0 w" w " h" h)
     WinSetTransparent(0, g.Hwnd)
@@ -1514,7 +1490,7 @@ ShowLiveTip() {
     fresh := (liveTipText = "")          ; appearing now (vs. updating one that's already up)
     PopShellTip()
     if !tip {                            ; build once: white box, grey 1px border, like a Windows 10 tooltip
-        tip := NewGui("-Caption +ToolWindow +AlwaysOnTop +E0x20 -DPIScale")   ; E0x20 = clicks pass through
+        tip := Gui("-Caption +ToolWindow +AlwaysOnTop +E0x20 -DPIScale")   ; E0x20 = clicks pass through
         tip.BackColor := "767676"
         tip.MarginX := 0, tip.MarginY := 0
         tip.SetFont("s9 c575757", "Segoe UI")
