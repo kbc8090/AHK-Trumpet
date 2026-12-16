@@ -71,6 +71,7 @@ global devView := 0                      ; the panel's two views: which controls
 global tipBlocked := false               ; tray tooltip held back after a click on the icon
 global clickables := Map(), pressedCtl := 0, iconTipGui := 0, iconTipText := ""
 global dragging := false                 ; a panel slider is being dragged
+global rebuildAfterDrag := false         ; the panel needs rebuilding once the drag ends
 global master := 0, lastHide := 0, menuOpen := false, menuClosed := 0, liveTipText := "", liveTipGui := 0
 global DEBUG_LOG := false                 ; true: writes AHK-Trumpet.log next to the script (for tracking down problems)
 global trayRect := 0                     ; the tray icon's position, remembered while the mouse is over it
@@ -160,8 +161,10 @@ OnTrayIcon(wParam, lParam, *) {
             return 1
     case 0x406:                          ; NIN_POPUPOPEN: Windows says its tooltip would show now. That's
         EnableTrayWheel()                ; at once when another tray tooltip is already up, so show ours
-        if !liveTipText                  ; then too, instead of waiting out the delay below
+        if !liveTipText {                ; then too, instead of waiting out the delay below
+            tipPending := true           ; (so the next mouse move doesn't restart the delay)
             SetTimer(HoverTip, -1)
+        }
         return 1
     case 0x407:                          ; NIN_POPUPCLOSE: not used, the script times the tooltip itself
         return 1
@@ -565,9 +568,13 @@ AddAppRow(g, y, app, devices, defId, defName) {
 
 ; ---------- Per-app volume / mute ----------
 
-AppMuted(app) {
-    ComCall(6, app.vols[1], "Int*", &m := 0)                 ; ISimpleAudioVolume::GetMute
-    return m
+AppMuted(app) {                          ; (the first session that answers: one that's playing, if any)
+    for vol in app.vols
+        try {
+            ComCall(6, vol, "Int*", &m := 0)                 ; ISimpleAudioVolume::GetMute
+            return m
+        }
+    throw Error("None of the app's sessions answered")
 }
 
 SetAppMute(app, m) {
@@ -705,8 +712,12 @@ Base64Utf16(s) {
 
 DeviceMenu(row, *) {
     m := Menu()
-    for i, name in row.names {
-        label := Lbl(name)
+    seen := Map(), seen.CaseSense := false   ; a menu item with a name already used would replace that one,
+    for i, name in row.names {               ; so devices with the same name get "(2)", "(3)"...
+        label := base := Lbl(name), n := 1
+        while seen.Has(label)
+            label := base " (" (++n) ")"
+        seen[label] := true
         m.Add(label, PickDevice.Bind(row, i))
         if (i = row.sel)
             m.Check(label)
@@ -1623,7 +1634,7 @@ MouseInRect(r) {
 ; Drag a slider. The thumb follows the mouse pixel for pixel (the volume itself goes in whole
 ; steps), once per screen refresh: DwmFlush waits for the next one, so each update lands on a frame.
 DragSlider(s) {
-    global dragging := true
+    global dragging := true, rebuildAfterDrag
     pt := Buffer(8)
     MouseX() {                           ; the mouse's x in the panel, in real pixels
         DllCall("GetCursorPos", "Ptr", pt)
@@ -1654,10 +1665,14 @@ DragSlider(s) {
         }
     }
     dragging := false
-    SetSlider(s, s.value)                ; settle the thumb on the value's own spot
+    try SetSlider(s, s.value)            ; settle the thumb on the value's own spot
     UpdateTray()                         ; held back while dragging
     if s.ding                            ; main volume: ding on release, like Windows' flyout
         VolumeDing()
+    if rebuildAfterDrag {                ; a device or colour change came in meanwhile
+        rebuildAfterDrag := false
+        SetTimer(OpenFlyout, -1)
+    }
 }
 
 ; Windows' "Default Beep" sound (the ding its volume flyout plays), at the new volume.
@@ -1823,7 +1838,10 @@ GetAudioApps(devices) {
                 if (t := ProcStartTime(pid)) && (!app.started || t < app.started)
                     app.started := t                      ; its earliest sound process
             }
-            app.vols.Push(vol)                        ; ...each with its own volume: keep them all
+            if (state = 1)                            ; ...each with its own volume: keep them all,
+                app.vols.InsertAt(1, vol)             ; the one playing right now first (it's the one shown)
+            else
+                app.vols.Push(vol)
         }
     }
     return apps
@@ -1859,9 +1877,13 @@ ProcStartTime(pid) {
     return t
 }
 
-GetAppVolume(app) {
-    ComCall(4, app.vols[1], "Float*", &v := 0)    ; ISimpleAudioVolume::GetMasterVolume
-    return v
+GetAppVolume(app) {                      ; (like AppMuted: the first session that answers)
+    for vol in app.vols
+        try {
+            ComCall(4, vol, "Float*", &v := 0)    ; ISimpleAudioVolume::GetMasterVolume
+            return v
+        }
+    throw Error("None of the app's sessions answered")
 }
 
 SetAppVolume(app, v) {
@@ -2041,7 +2063,7 @@ WatchDefaultDevice() {
         id := ""
         try id := DeviceId(GetDefaultDevice())
         if (id != (master ? master.id : "") || DeviceIdList() != devView.ids)
-            OpenFlyout()
+            RebuildFlyout()
     }
 }
 
@@ -2072,6 +2094,8 @@ MoveTrayIconRight() {
             return
         hProc := DllCall("OpenProcess", "UInt", 0x438, "Int", 0, "UInt", WinGetPID("ahk_class Shell_TrayWnd"), "Ptr")
         remote := DllCall("VirtualAllocEx", "Ptr", hProc, "Ptr", 0, "UPtr", 64, "UInt", 0x1000, "UInt", 4, "Ptr")
+        if !(hProc && remote)                            ; no way into Explorer's memory: leave the icon where it is
+            throw Error("Can't reach Explorer's memory")
         count := SendMessage(0x418, 0, 0, tb)            ; TB_BUTTONCOUNT
         btn := Buffer(A_PtrSize = 8 ? 32 : 20, 0), td := Buffer(16, 0)
         Loop count {
@@ -2220,7 +2244,17 @@ ApplyAccent() {
         volPop := 0
     }
     if FlyoutVisible()
-        OpenFlyout()
+        RebuildFlyout()
+}
+
+; Rebuild the open panel, but not under a slider you're dragging: then once you let go.
+RebuildFlyout() {
+    global rebuildAfterDrag
+    if dragging {
+        rebuildAfterDrag := true
+        return
+    }
+    OpenFlyout()
 }
 
 ; The colour Windows 10 draws title bars and window borders in (AccentColorMenu, stored as AABBGGRR).
