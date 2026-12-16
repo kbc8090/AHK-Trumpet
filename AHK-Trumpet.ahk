@@ -903,6 +903,7 @@ CleanUpOnExit(*) {
             try ComCall(4, audioNotify.watched, "Ptr", audioNotify.volObj.Ptr)        ; UnregisterControlChangeNotify
         try ComCall(7, DeviceEnumerator(), "Ptr", audioNotify.devObj.Ptr)            ; UnregisterEndpointNotificationCallback
     }
+    try FastShellTips(false)             ; leave the tray's tooltip delay as Windows had it
     for w in [flyout, volPop ? volPop.gui : 0, volPop ? volPop.fade.gui : 0, iconTipGui, liveTipGui]
         if w {
             try WinSetTransparent(0, w.Hwnd)
@@ -1527,12 +1528,16 @@ ShowLiveTip() {
     }
     tip.Show("NA x" x " y" y " w" (w + 2) " h" (h + 2))
     liveTipGui := tip
+    if fresh
+        FastShellTips(true)              ; the next icon's tooltip comes at once, as between Windows' own
     SetTimer(WatchLiveTip, 50)
 }
 
 HideLiveTip() {
     global liveTipText
     try liveTipGui.Hide()
+    if (liveTipText != "")               ; was showing: Windows' normal delay back in a moment
+        SetTimer(RestoreShellTips, -1000)
     liveTipText := ""
     SetTimer(WatchLiveTip, 0)
 }
@@ -2088,9 +2093,7 @@ MoveTrayIconRight() {
         return
     hProc := 0, remote := 0
     try {
-        pager := ControlGetHwnd("SysPager1", "ahk_class Shell_TrayWnd")
-        tb := DllCall("FindWindowEx", "Ptr", pager, "Ptr", 0, "Str", "ToolbarWindow32", "Ptr", 0, "Ptr")   ; the visible icons
-        if !tb
+        if !(tb := TrayToolbar())
             return
         hProc := DllCall("OpenProcess", "UInt", 0x438, "Int", 0, "UInt", WinGetPID("ahk_class Shell_TrayWnd"), "Ptr")
         remote := DllCall("VirtualAllocEx", "Ptr", hProc, "Ptr", 0, "UPtr", 64, "UInt", 0x1000, "UInt", 4, "Ptr")
@@ -2116,6 +2119,44 @@ MoveTrayIconRight() {
     if hProc
         DllCall("CloseHandle", "Ptr", hProc)
 }
+
+; The taskbar's strip of visible tray icons (a toolbar control in Explorer), or 0.
+TrayToolbar() {
+    try {
+        pager := ControlGetHwnd("SysPager1", "ahk_class Shell_TrayWnd")
+        return DllCall("FindWindowEx", "Ptr", pager, "Ptr", 0, "Str", "ToolbarWindow32", "Ptr", 0, "Ptr")
+    }
+    return 0
+}
+
+; Moving from one tray icon's tooltip to the next, Windows shows the next one at once. Ours isn't
+; Windows' tooltip, so after it Windows would wait the full delay for the next icon's. So while ours
+; is up (and for a moment after the mouse leaves), the tray's tooltip delay is set to the short one
+; Windows uses between tooltips; then it's put back. Nothing else about the tray is changed.
+FastShellTips(on) {
+    static tt := 0, saved := -1
+    if on {
+        SetTimer(RestoreShellTips, 0)
+        if (saved >= 0 && DllCall("IsWindow", "Ptr", tt))
+            return                                   ; already short
+        saved := -1, tt := 0
+        try {
+            if !(tb := TrayToolbar())
+                return
+            tt := SendMessage(0x423, 0, 0, tb, , , , , 300)              ; TB_GETTOOLTIPS
+            if !tt
+                return
+            saved := SendMessage(0x415, 3, 0, tt, , , , , 300)           ; TTM_GETDELAYTIME: initial
+            reshow := SendMessage(0x415, 1, 0, tt, , , , , 300)          ; ...and between tooltips
+            SendMessage(0x403, 3, reshow, tt, , , , , 300)               ; TTM_SETDELAYTIME: initial := that
+        } catch
+            saved := -1
+    } else if (saved >= 0) {
+        try SendMessage(0x403, 3, saved, tt, , , , , 300)                ; put Windows' delay back
+        saved := -1
+    }
+}
+RestoreShellTips() => FastShellTips(false)
 
 ; Blur behind a window (undocumented SetWindowCompositionAttribute): 3 = plain blur, 4 = acrylic.
 ; Anything drawn in pure black shows the blur; lighter colours are added on top of it.
