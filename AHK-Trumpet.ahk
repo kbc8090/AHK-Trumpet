@@ -571,8 +571,8 @@ AppMuted(app) {
 }
 
 SetAppMute(app, m) {
-    for vol in app.vols
-        ComCall(5, vol, "Int", m, "Ptr", 0)                   ; ISimpleAudioVolume::SetMute
+    for vol in app.vols                  ; (each on its own: one session that has ended doesn't stop the rest)
+        try ComCall(5, vol, "Int", m, "Ptr", 0)               ; ISimpleAudioVolume::SetMute
 }
 
 ; Show the app's real volume, or 0 while muted, and the matching speaker icon.
@@ -1818,10 +1818,11 @@ GetAudioApps(devices) {
                 apps[exe] := {pids: [], vols: [], path: path, name: AppName(exe, path), started: 0}
             }
             app := apps[exe]
-            if (t := ProcStartTime(pid)) && (!app.started || t < app.started)
-                app.started := t                          ; its earliest sound process
-            if !HasValue(app.pids, pid)               ; one process can have a session on each device
+            if !HasValue(app.pids, pid) {             ; one process can have a session on each device
                 app.pids.Push(pid)
+                if (t := ProcStartTime(pid)) && (!app.started || t < app.started)
+                    app.started := t                      ; its earliest sound process
+            }
             app.vols.Push(vol)                        ; ...each with its own volume: keep them all
         }
     }
@@ -1864,8 +1865,8 @@ GetAppVolume(app) {
 }
 
 SetAppVolume(app, v) {
-    for vol in app.vols
-        ComCall(3, vol, "Float", v, "Ptr", 0)     ; ISimpleAudioVolume::SetMasterVolume
+    for vol in app.vols                  ; (each on its own, as in SetAppMute)
+        try ComCall(3, vol, "Float", v, "Ptr", 0) ; ISimpleAudioVolume::SetMasterVolume
 }
 
 ; ---------- Per-app routing (IAudioPolicyConfigFactory, undocumented) ----------
