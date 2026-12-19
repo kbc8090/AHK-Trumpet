@@ -72,7 +72,7 @@ global tipBlocked := false               ; tray tooltip held back after a click 
 global clickables := Map(), pressedCtl := 0, iconTipGui := 0, iconTipText := ""
 global dragging := false                 ; a slider (panel or pop-up) is being dragged
 global rebuildAfterDrag := false         ; the panel needs rebuilding once the drag ends
-global master := 0, lastHide := 0, flyoutShown := 0, menuOpen := false, menuClosed := 0, liveTipText := "", liveTipGui := 0
+global master := 0, lastHide := 0, menuOpen := false, menuClosed := 0, liveTipText := "", liveTipGui := 0
 global DEBUG_LOG := false                 ; true: writes AHK-Trumpet.log next to the script (for tracking down problems)
 global trayRect := 0                     ; the tray icon's position, remembered while the mouse is over it
 global trayV4 := false, volPop := 0, audioNotify := 0, wheelOn := false, tipPending := false
@@ -413,10 +413,8 @@ ToggleFlyout() {
         HideFlyout()
         return
     }
-    if (A_TickCount - lastHide < 400) {  ; the click that just closed it shouldn't reopen it
-        Log("tray click ignored: the panel closed " (A_TickCount - lastHide) " ms ago")
+    if (A_TickCount - lastHide < 400)    ; the click that just closed it shouldn't reopen it
         return
-    }
     OpenFlyout()
 }
 
@@ -442,34 +440,14 @@ HideFlyout() {
 }
 
 OnActivate(wParam, lParam, msg, hwnd) {
-    if !(flyout && hwnd = flyout.Hwnd && (wParam & 0xFFFF) = 0 && !menuOpen && A_TickCount - menuClosed > 300)
-        return
-    if (A_TickCount - flyoutShown < 1000)    ; just opened: maybe only the taskbar finishing your click
-        SetTimer(RefocusFlyout, -1)
-    else
-        HideFlyout()
-}
-
-; The panel lost the focus right after opening. If the taskbar took it (still handling the click on
-; the tray icon), take it back instead of closing as though you'd clicked elsewhere.
-RefocusFlyout() {
-    if !FlyoutVisible()
-        return
-    fg := DllCall("GetForegroundWindow", "Ptr"), cls := ""
-    try cls := WinGetClass(fg)
-    Log("panel lost the focus just after opening, to " (cls = "" ? "nothing" : cls))
-    if (fg = flyout.Hwnd)
-        return
-    if (!fg || cls ~= "^(Shell_TrayWnd|Shell_SecondaryTrayWnd|NotifyIconOverflowWindow)$")
-        WinActivate(flyout.Hwnd)
-    else
+    if (flyout && hwnd = flyout.Hwnd && (wParam & 0xFFFF) = 0 && !menuOpen && A_TickCount - menuClosed > 300)
         HideFlyout()
 }
 
 ; ---------- Flyout ----------
 
 ShowFlyout() {
-    global flyout, flyoutShown, sliders, hovers, hoveredId, hoveredGrp, hoverSliderIdx, master, devView, devListOpen, clickables
+    global flyout, sliders, hovers, hoveredId, hoveredGrp, hoverSliderIdx, master, devView, devListOpen, clickables
     if flyout {
         old := flyout, flyout := 0       ; so closing the old one doesn't trigger the auto-hide
         old.Destroy()
@@ -555,7 +533,6 @@ ShowFlyout() {
     devView := {normal: normalCtrls, list: listCtrls, ids: DeviceIdList(devices), outerClosed: h
         , outerOpen: h + Round((openH - closedH) * A_ScreenDPI / 96)}
     MonitorGetWorkArea(MonitorGetPrimary(), , , &right, &bottom)
-    flyoutShown := A_TickCount
     g.Show("x" (right - w) " y" (bottom - h))   ; dock above the tray, like Windows' own flyouts
     WinActivate(g.Hwnd)
     SetTimer(CheckHover, 30)
