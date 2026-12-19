@@ -1513,7 +1513,10 @@ ShowLiveTip() {
     fresh := (liveTipText = "")          ; appearing now (vs. updating one that's already up)
     PopShellTip()
     if !tip {                            ; build once: white box, grey 1px border, like a Windows 10 tooltip
-        tip := Gui("-Caption +ToolWindow +AlwaysOnTop +E0x20 -DPIScale")   ; E0x20 = clicks pass through
+        ; E0x80020: layered + transparent, so clicks go through to the tray icon underneath, as with
+        ; Windows' own tooltip (it covers the top of the icon). Transparent alone doesn't let them through.
+        tip := Gui("-Caption +ToolWindow +AlwaysOnTop +E0x80020 -DPIScale")
+        DllCall("SetLayeredWindowAttributes", "Ptr", tip.Hwnd, "UInt", 0, "UChar", 255, "UInt", 2)   ; LWA_ALPHA: fully opaque
         tip.BackColor := "767676"
         tip.MarginX := 0, tip.MarginY := 0
         tip.SetFont("s9 c575757", "Segoe UI")
